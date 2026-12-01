@@ -1,0 +1,464 @@
+BugScope -- Milestone 3 Technical Documentation
+1. Project Overview
+Project: BugScope -- Intelligent Bug Diagnosis Platform
+Milestone: 3 -- Advanced Agent Integration
+Application: Streamlit
+Persistence: SQLite
+Historical defect retrieval: ChromaDB semantic search
+
+BugScope is a prototype defect-analysis platform. It accepts a bug
+report, analyses the available information through a coordinated set of
+agents, retrieves potentially relevant historical defects, and presents
+findings and investigation guidance to the developer.
+
+The system is intended to support developer investigation. Its outputs
+are not a substitute for manual debugging, code review, reproduction, or
+testing.
+2. Milestone 3 Objectives
+The main objectives of Milestone 3 were to:
+1. Implement a Root Cause Analysis Agent.
+2. Implement a Duplicate Detection Agent.
+3. Implement a Remediation Agent.
+4. Integrate the agents into the existing agent orchestrator.
+5. Use semantic retrieval to find potentially relevant historical
+   defects and previous BugScope submissions.
+6. Display the five-agent diagnosis in the Streamlit application.
+7. Persist submitted reports and structured diagnosis results.
+8. Validate the workflow using representative bug-report scenarios.
+3. System Architecture
+The application follows a multi-agent workflow. The Streamlit interface
+collects a report and passes it to the orchestrator. The orchestrator
+invokes the five analysis agents and combines their results. Historical
+defect retrieval and SQLite storage provide supporting data.
+                    ┌──────────────────────────┐
+                    │      Streamlit UI        │
+                    │   src/app.py              │
+                    └────────────┬─────────────┘
+                                 │ Bug report
+                                 ▼
+                    ┌──────────────────────────┐
+                    │    Agent Orchestrator    │
+                    │ src/agent_orchestrator.py│
+                    └────────────┬─────────────┘
+                                 │
+          ┌──────────────────────┼─────────────────────────┐
+          │                      │                         │
+          ▼                      ▼                         ▼
+ ┌────────────────┐    ┌────────────────┐       ┌──────────────────┐
+ │ Triage Agent   │    │ Log Analysis   │       │ Root Cause       │
+ │                │    │ Agent          │       │ Analysis Agent   │
+ └────────────────┘    └────────────────┘       └────────┬─────────┘
+          │                      │                       │
+          └──────────────────────┼───────────────────────┘
+                                 │
+                                 ▼
+                    ┌──────────────────────────┐
+                    │ Duplicate Detection      │
+                    │ Agent                    │
+                    └────────────┬─────────────┘
+                                 │
+                                 ▼
+                    ┌──────────────────────────┐
+                    │ Remediation Agent        │
+                    └────────────┬─────────────┘
+                                 │
+                                 ▼
+                    ┌──────────────────────────┐
+                    │ Combined Diagnosis       │
+                    │ and Agent Status         │
+                    └────────────┬─────────────┘
+                                 │
+                   ┌─────────────┴─────────────┐
+                   ▼                           ▼
+          ┌────────────────┐         ┌────────────────────┐
+          │ SQLite Storage │         │ Streamlit Results  │
+          │                │         │ and History Pages  │
+          └────────────────┘         └────────────────────┘
+
+       Semantic retrieval / historical defect knowledge base
+       supports the relevant analysis agents.
+The diagram represents the logical workflow. It does not imply that
+every agent always produces a complete result. Agent status depends on
+the evidence available in the submitted report.
+4. Agent Responsibilities
+4.1 Triage Agent
+File: src/triage_agent.py
+
+The Triage Agent examines the submitted title and description and
+produces an initial classification.
+
+Its output includes:
+- Severity
+- Priority
+- Affected component
+- Heuristic confidence score
+- Classification reasoning and detected signals
+When the report does not provide enough information to identify a
+component, the agent can return Unknown / Unclassified. The confidence
+score is a heuristic indicator, not a calibrated probability.
+4.2 Log Analysis Agent
+File: src/log_analysis_agent.py
+
+The Log Analysis Agent examines the supplied application logs and stack
+trace.
+
+Its output can include:
+- Exception type
+- Error message
+- Failure location
+- File, class, method, and line information when extractable
+- Code-path information when available
+- Heuristic confidence score
+When logs and stack traces are not supplied, the agent reports an
+incomplete result rather than inventing an exception or failure
+location.
+4.3 Root Cause Analysis Agent
+File: src/root_cause_agent.py
+
+The Root Cause Analysis Agent uses the current report, triage
+information, log-analysis findings, and retrieved historical defects to
+identify supported root-cause hypotheses.
+
+The agent is designed to:
+- Examine current error evidence.
+- Consider the affected component and failure information.
+- Retrieve potentially relevant historical defects.
+- Generate a hypothesis only when the available evidence supports one.
+- Return Insufficient Evidence when a defensible hypothesis cannot
+  be generated.
+A historical match is supporting context only. Similarity does not prove
+that two defects have the same root cause.
+4.4 Duplicate Detection Agent
+File: src/duplicate_detection_agent.py
+
+The Duplicate Detection Agent searches for potentially duplicate or
+related reports using semantic similarity and component compatibility.
+
+The agent considers:
+- Historical defects retrieved from the knowledge base.
+- Previous BugScope submissions stored in SQLite.
+- Semantic similarity scores.
+- Normalized component names.
+- Repeated or grouped submissions.
+Classification thresholds
+  Classification condition            Result
+  Similarity at least 0.80 and both   Duplicate
+components are known and match      
+
+  Similarity at least 0.50 with a     Related
+known matching component            
+
+  Similarity at least 0.50 but        Related
+component is missing or
+incompatible                        
+
+  No candidate reaches the related    New Issue
+threshold, but candidates exist     
+No usable matching evidence is      Insufficient Evidence
+available
+A high similarity score alone does not establish duplication. A
+candidate with a missing or incompatible component is not automatically
+confirmed as a duplicate. Duplicate classifications still require manual
+verification.
+
+Configured thresholds
+- Duplicate threshold: 0.80
+- Related threshold: 0.50
+- Default number of ranked matches: 5
+Component handling
+
+Component names are normalized before comparison. Values such as
+Unknown, Unclassified, and Unknown / Unclassified are treated as
+missing component information. This prevents two unknown component
+labels from being incorrectly treated as a confirmed component match.
+
+Similarity interpretation
+
+Similarity scores are ranking indicators, not probabilities or
+confidence percentages. The agent uses them to order candidates and
+apply configured thresholds.
+4.5 Remediation Agent
+File: src/remediation_agent.py
+
+The Remediation Agent generates developer investigation guidance based
+on the available diagnosis.
+
+Its output can include:
+- Recommendation title and action
+- Recommendation confidence indicator
+- Supporting evidence type
+- Validation steps
+- Developer investigation checklist
+- Relevant historical fix evidence, when available
+Historical records are treated as fix evidence only when their recorded
+resolution is FIXED and they meet the configured similarity
+requirement. If no suitable historical fix is found, the agent provides
+general investigation guidance instead of presenting an unverified
+action as a confirmed fix.
+
+Validation steps initially remain Pending. They should only be updated
+after the corresponding checks have actually been performed.
+
+Recommendation confidence is heuristic and is not a calibrated
+probability.
+5. Semantic Retrieval and Data Storage
+5.1 Semantic Retrieval
+File: src/semantic_retrieval.py
+
+The semantic retrieval module prepares search queries and retrieves
+potentially relevant historical defects. Retrieved records provide
+context to the analysis agents.
+
+Semantic similarity helps identify reports with related wording or
+meaning. It does not establish that the underlying causes, affected
+code, or required fixes are identical.
+5.2 ChromaDB Knowledge Base
+The project uses a ChromaDB collection named:
+
+bug_knowledge_base
+
+The collection stores historical defect records used for semantic
+retrieval. The project knowledge base includes records from Mozilla,
+Apache, Eclipse, and illustrative examples.
+5.3 SQLite Persistence
+File: src/storage.py
+
+SQLite is used to save submitted BugScope reports and make previous
+reports available to the application.
+
+The Streamlit application provides:
+- Analysis Reports: access to saved diagnosis reports.
+- Bug History: access to previously submitted reports.
+The application displays a generated Bug ID after a report is
+successfully analysed and saved.
+6. Orchestration and Application Integration
+Orchestrator file: src/agent_orchestrator.py
+Application file: src/app.py
+
+The orchestrator coordinates the five agents:
+1. Triage
+2. Log Analysis
+3. Root Cause Analysis
+4. Duplicate Detection
+5. Remediation
+It combines the agent outputs into a structured diagnosis and reports
+each agent's execution status. The application displays the results and
+saves the report.
+
+The workflow can finish with an overall status of Partial when one or
+more agents cannot complete their analysis because the report lacks
+sufficient evidence. A partial status is not automatically an
+application failure.
+7. Streamlit User Interface
+The application provides the following main sections:
+- Overview: workspace summary.
+- Submit a Bug: enter a title and description, provide a stack
+  trace or application logs, and optionally upload a report.
+- Analysis Reports: view saved diagnosis reports.
+- Bug History: review previously submitted reports.
+Supported uploaded report formats shown in the application are TXT, LOG,
+MD, and PDF. The interface displays a maximum file size of 200 MB per
+file.
+
+The diagnosis page presents the five agents' findings, execution
+statuses, retrieved historical defects, duplicate candidates,
+remediation recommendations, validation steps, and structured diagnosis
+data.
+8. Milestone 3 Validation
+The following scenarios were exercised through the Streamlit
+application. The results below describe the observed test runs; they are
+not a claim of exhaustive testing.
+8.1 Search Function Not Working
+Input summary: A search feature failed to retrieve matching database
+records. The report included a SearchIndexException.
+
+Observed results:
+- Triage: Medium, P3, Search.
+- Log Analysis: identified SearchIndexException.
+- Root Cause: Insufficient Evidence.
+- Duplicate Detection: Duplicate.
+- Top component-compatible match: Search Function Not Working,
+  component Search, similarity 0.8586.
+- Remediation: general investigation guidance.
+- Overall workflow: Partial.
+Validation note: The component-compatible Search candidate was
+ranked ahead of higher-similarity candidates from a different component.
+8.2 Profile Image Upload Fails
+Input summary: A profile image could not be saved after a user
+selected a supported image file. The report included an
+ImageUploadException.
+
+Observed results:
+- Triage: Medium, P3, File Handling.
+- Log Analysis: identified ImageUploadException.
+- Root Cause: Insufficient Evidence.
+- Duplicate Detection: New Issue.
+- Highest displayed similarity: 0.4675, below the related threshold.
+- Remediation: general investigation guidance.
+- Overall workflow: Partial.
+8.3 Profile Image Preview Not Updating
+Input summary: The uploaded image was saved, but the profile page
+continued to display an older image. The report included a
+ProfileImageCacheException.
+
+Observed results:
+- Triage: Medium, P2, File Handling.
+- Log Analysis: identified ProfileImageCacheException.
+- Root Cause: Insufficient Evidence.
+- Duplicate Detection: Related.
+- Matching report: Profile Image Upload Fails, component File
+  Handling, similarity 0.6984.
+- Remediation: general investigation guidance.
+- Overall workflow: Partial.
+8.4 Missing-Information Scenario
+Input summary: An Application Error report was first submitted with
+a previous test's log text still present. That run was not a valid
+empty-log test because the old log had not been cleared.
+
+A separate Dashboard Not Loading report was then submitted with no
+stack trace and no application logs.
+
+Observed results for the clean Dashboard Not Loading test:
+- Triage: Medium, P3, Unknown / Unclassified.
+- Log Analysis: Incomplete; no logs or stack trace provided.
+- Root Cause: Insufficient Evidence.
+- Duplicate Detection: Related.
+- Matching previous report: Application Error, similarity 0.5754.
+- Remediation: general investigation guidance.
+- Overall workflow: Partial.
+This scenario confirmed that the Log Analysis Agent reports missing
+input instead of inventing an exception.
+8.5 Unknown Component Compatibility Correction
+A subsequent test was performed after updating the Duplicate Detection
+Agent's component normalization and compatibility handling.
+
+Input: Dashboard Not Loading, with no stack trace or logs.
+
+Observed results:
+- Generated Bug ID: b9084f37-b2d8-4879-b862-f23eb8d471a7
+- Triage: Medium, P3, Unknown / Unclassified.
+- Log Analysis: Incomplete.
+- Root Cause: Insufficient Evidence.
+- Duplicate Detection: Related.
+- Top match: Dashboard Not Loading, component Unknown / Unclassified,
+  similarity 0.8944.
+- Explanation: A highly similar candidate was found, but component
+  compatibility could not be established. It cannot be confirmed as a
+  duplicate.
+- Remediation: general investigation guidance.
+- Overall workflow: Partial.
+Validation outcome: The high similarity score did not result in a
+Duplicate classification because component compatibility could not be
+established.
+8.6 Duplicate Detection Module Test
+The standalone Duplicate Detection Agent test completed successfully.
+
+Observed output:
+- Status: Completed.
+- Classification: Duplicate.
+- Top component-compatible candidates: Login Authentication Failure,
+  component Authentication.
+- Component Match: True for the matching Authentication candidates.
+- Candidates with missing components: Component Match False.
+- Configured thresholds: Duplicate 0.80 and Related 0.50.
+The output also displayed the configured limitations concerning
+similarity scores, manual verification, missing components, and
+component normalization.
+9. Validation Summary
+  Validation area                     Observed outcome
+  Five-agent workflow integration     Exercised in the Streamlit
+application
+
+  Triage output                       Observed in submitted test reports
+
+  Missing-log handling                Verified
+
+  Root-cause evidence handling        Insufficient Evidence returned when
+support was inadequate
+
+  Duplicate classification            Duplicate, Related, and New Issue
+outcomes observed
+
+  Unknown-component handling          Corrected and verified in the UI
+
+  Remediation output                  Investigation recommendations and
+pending validation steps observed
+
+  Report saving                       Successful save message and Bug ID
+observed
+
+  Analysis Reports retrieval          Verified by the user
+Bug History retrieval               Verified by the user
+This table records the validation completed in the observed test runs.
+It does not claim that every possible input, edge case, or failure mode
+has been tested.
+10. Known Limitations
+1. The agents use rule-based logic, text processing, semantic
+   retrieval, and configured thresholds. Their outputs should not be
+   interpreted as fully autonomous or infallible diagnoses.
+2. Triage, similarity, and recommendation confidence values are
+   heuristic indicators, not calibrated probabilities.
+3. Similarity does not prove that two reports have the same root cause
+   or require the same fix.
+4. Duplicate detection uses normalized component text. It does not
+   fully understand component synonyms, aliases, or hierarchical
+   relationships.
+5. Missing component information can prevent automatic duplicate
+   confirmation.
+6. Root-cause analysis may return Insufficient Evidence when logs,
+   stack traces, code paths, or strong historical evidence are
+   unavailable.
+7. Remediation recommendations may remain general when no sufficiently
+   relevant historical fixed record is available.
+8. Validation steps remain pending until a developer performs and
+   records the checks.
+9. Historical records may contain incomplete or inconsistent fields.
+   Retrieved results require human review.
+10. The application is a prototype decision-support tool. Developers
+    must reproduce defects, inspect source code, verify suggested
+    causes, implement fixes, and run appropriate tests.
+11. Files Relevant to Milestone 3
+  File                                 Responsibility
+  src/app.py                         Streamlit interface and diagnosis
+display
+
+  src/agent_orchestrator.py          Coordinates the five agents
+
+  src/triage_agent.py                Severity, priority, and component
+classification
+
+  src/log_analysis_agent.py          Log and stack-trace analysis
+
+  src/root_cause_agent.py            Evidence-based root-cause
+hypotheses
+
+  src/duplicate_detection_agent.py   Similarity and component-aware
+duplicate detection
+
+  src/remediation_agent.py           Recommendations and validation
+guidance
+
+  src/semantic_retrieval.py          Historical defect search and query
+construction
+src/storage.py                     SQLite report persistence and
+retrieval
+12. Conclusion
+Milestone 3 adds Root Cause Analysis, Duplicate Detection, and
+Remediation capabilities to the existing BugScope multi-agent workflow.
+The agents are integrated with the orchestrator and Streamlit interface,
+and the application saves and retrieves diagnosis reports through
+SQLite.
+
+The observed validation runs demonstrate that the workflow can classify
+reports, handle missing log information, retrieve potentially related
+submissions, avoid confirming duplicates when component compatibility is
+unknown, and provide investigation guidance when evidence is
+insufficient.
+
+BugScope remains a developer-support prototype. All diagnostic findings,
+duplicate suggestions, and remediation recommendations require human
+verification.
+Documentation note: Update this document if the implementation,
+thresholds, test cases, or validation results change. Add screenshots
+and any additional test evidence required by the internship submission
+guidelines before final submission.
