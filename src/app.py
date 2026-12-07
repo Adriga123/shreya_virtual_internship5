@@ -14,7 +14,8 @@ from src.storage import (
 
 from src.agent_orchestrator import run_agent_orchestrator
 
-
+from src.defect_analytics import render_defect_analytics
+from src.knowledge_base_growth import add_confirmed_resolved_bug
 # =========================================================
 # PAGE CONFIGURATION
 # =========================================================
@@ -1385,15 +1386,18 @@ with st.sidebar:
     st.divider()
 
     selected_page = st.radio(
-        "NAVIGATION",
-        [
-            "Overview",
-            "Submit a Bug",
-            "Analysis Reports",
-            "Bug History"
-        ],
-        label_visibility="visible"
-    )
+    "NAVIGATION",
+    [
+    "Overview",
+    "Submit a Bug",
+    "Analysis Reports",
+    "Defect Analytics",
+    "Knowledge Base Growth",
+    "Bug History"
+
+    ],
+    label_visibility="visible"
+)
 
     st.divider()
 
@@ -1786,7 +1790,79 @@ elif selected_page == "Analysis Reports":
 # =========================================================
 # BUG HISTORY PAGE
 # =========================================================
+elif selected_page == "Defect Analytics":
+    render_defect_analytics()
+    
+elif selected_page == "Knowledge Base Growth":
 
+    st.title("Knowledge Base Growth")
+
+    st.write(
+        "Add resolved bugs with confirmed fixes "
+        "to the historical knowledge base."
+    )
+
+    st.divider()
+
+    st.subheader("Submit a Verified Resolution")
+    
+
+    with st.form("knowledge_base_growth_form"):
+
+        bug_id = st.text_input("Bug ID")
+        title = st.text_input("Bug Title")
+
+        description = st.text_area(
+            "Bug Description"
+        )
+
+        component = st.text_input(
+            "Affected Component"
+        )
+
+        error_info = st.text_area(
+            "Error Information / Stack Trace"
+        )
+
+        root_cause = st.text_area(
+            "Confirmed Root Cause"
+        )
+
+        resolution_details = st.text_area(
+            "Resolution Details / Fix Applied"
+        )
+
+        confirmed_fix = st.checkbox(
+            "I confirm that this fix has been implemented and verified."
+        )
+
+        submitted = st.form_submit_button(
+            "Add to Knowledge Base"
+        )
+
+    if submitted:
+
+        bug = {
+            "bug_id": bug_id,
+            "title": title,
+            "description": description,
+            "component": component,
+            "error_info": error_info,
+            "root_cause": root_cause,
+            "resolution_details": resolution_details,
+            "confirmed_fix": confirmed_fix
+        }
+
+        result = add_confirmed_resolved_bug(bug)
+
+        if result["success"]:
+            st.success(result["message"])
+            st.metric(
+                "Total Knowledge Base Records",
+                result["total_records"]
+            )
+        else:
+            st.error(result["message"])
 elif selected_page == "Bug History":
 
     st.title("Bug History")
